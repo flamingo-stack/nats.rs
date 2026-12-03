@@ -1,0 +1,27 @@
+graph TD
+    App["OpenFrame Service / User Application"]
+    ConnOpts["ConnectOptions (builder)"]
+    Auth["Auth (JWT / NKey / Token / Password)"]
+    AuthCB["auth_url_callback (JWT Refresh)"]
+    OFAuth["OpenFrame Auth API"]
+    Connector["Connector (reconnect loop)"]
+    Connection["Connection (TCP / TLS / WS)"]
+    NATS["NATS Server"]
+    Client["Client (cloneable handle)"]
+    JetStream["JetStream Context"]
+    KV["Key-Value Store"]
+    ObjStore["Object Store"]
+    SvcAPI["Service API"]
+
+    App --> ConnOpts
+    ConnOpts --> Auth
+    ConnOpts --> AuthCB
+    AuthCB --> OFAuth
+    ConnOpts --> Connector
+    Connector --> Connection
+    Connection --> NATS
+    Connector --> Client
+    Client --> JetStream
+    JetStream --> KV
+    JetStream --> ObjStore
+    Client --> SvcAPI

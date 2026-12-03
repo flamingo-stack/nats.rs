@@ -1,32 +1,26 @@
 # nats.rs Module Documentation
 
-# nats.rs — Architecture Documentation
-
-> Rust async client for the NATS messaging system, enhanced with OpenFrame JWT token refresh integration.
-
----
-
 ## Overview
 
-`nats.rs` is a Flamingo-maintained fork of the official NATS Rust client, providing a Tokio-based async client (`async-nats`) for the NATS messaging system. It supports Core NATS pub/sub, JetStream persistent messaging, Key-Value Store, Object Store, and the Service API. The fork extends the upstream library with an OpenFrame-specific JWT token refresh callback mechanism, enabling seamless, uninterrupted connectivity with OpenFrame authentication services.
-
----
+`nats.rs` is the Flamingo-maintained fork of the official Rust client for the [NATS.io](https://nats.io) messaging system. The repository publishes the primary async crate `async_nats` (plus a legacy synchronous `nats` crate and two test-helper crates, `nats_server` and `nats_test_server`), giving Rust services a Tokio-based, idiomatic API for Core NATS pub/sub, JetStream persistence, Key-Value and Object stores, and the Service API. Flamingo's distinguishing addition over upstream is an automatic **JWT token refresh callback** (`auth_url_callback`) that lets a connecting client silently fetch a fresh JWT from the OpenFrame Auth API and reconnect whenever the server reports an `Authorization Violation`, with no interruption visible to publishers or subscribers.
 
 ## Architecture
 
-### High-Level System Design
+The crate is organized around a `ConnectOptions` builder that produces a cloneable `Client` handle backed by a `Connector`/`Connection` pair managing the actual TCP/TLS/WebSocket socket and reconnect loop. JetStream, Key-Value, Object Store and the Service API are all built as higher-level contexts layered on top of the same `Client`.
+
+### Architecture Diagram
 
 ```mermaid
 graph TD
     App["OpenFrame Service / User Application"]
-    ConnOpts["ConnectOptions"]
-    Client["async_nats::Client (cloneable handle)"]
-    Connector["Connector (connection manager)"]
-    Connection["Connection (framed TCP/TLS/WS)"]
-    NATS["NATS Server"]
+    ConnOpts["ConnectOptions (builder)"]
     Auth["Auth (JWT / NKey / Token / Password)"]
     AuthCB["auth_url_callback (JWT Refresh)"]
-    OpenFrameAuth["OpenFrame Auth API"]
+    OFAuth["OpenFrame Auth API"]
+    Connector["Connector (reconnect loop)"]
+    Connection["Connection (TCP / TLS / WS)"]
+    NATS["NATS Server"]
+    Client["Client (cloneable handle)"]
     JetStream["JetStream Context"]
     KV["Key-Value Store"]
     ObjStore["Object Store"]
@@ -35,224 +29,220 @@ graph TD
     App --> ConnOpts
     ConnOpts --> Auth
     ConnOpts --> AuthCB
-    AuthCB --> OpenFrameAuth
+    AuthCB --> OFAuth
     ConnOpts --> Connector
     Connector --> Connection
     Connection --> NATS
     Connector --> Client
     Client --> JetStream
-    Client --> KV
-    Client --> ObjStore
+    JetStream --> KV
+    JetStream --> ObjStore
     Client --> SvcAPI
-    App --> Client
 ```
 
----
+The JWT refresh path is the key fork-specific behavior:
+
+```text
+ConnectErrorKind::AuthorizationViolation
+  -> Connector::handle_auth_error()
+      -> calls options.auth_url_callback (async fn() -> Result<String, AuthError>)
+          -> fetches fresh JWT from OpenFrame Auth API
+              -> updates options.auth.jwt
+                  -> retries connection loop
+```
 
 ## Core Components
 
-| Module / File | Location | Responsibility |
+| Component | Location | Responsibility |
 |---|---|---|
-| `ConnectOptions` | `src/options.rs` | Builder for all connection configuration: TLS, auth, callbacks, timeouts, retry |
-| `Client` | `src/client.rs` | Cloneable handle for pub/sub/request; wraps channels to connection task |
-| `Connector` | `src/connector.rs` | Manages server list, reconnect loop, auth error handling, calls auth callbacks |
-| `Connection` | `src/connection.rs` | Framed async TCP/TLS/WebSocket I/O; reads/writes NATS protocol ops |
-| `Auth` | `src/auth.rs` | Holds credential material: JWT, nkey, signature callback, username/password, token |
-| `auth_utils` | `src/auth_utils.rs` | Parses `.creds` files for JWT and nkey seeds |
-| `tls` | `src/tls.rs` | Builds `rustls::ClientConfig` from cert/key paths or user-supplied config |
-| `Message` | `src/message.rs` | Core NATS message struct (subject, reply, payload, headers, status) |
-| `Subject` | `src/subject.rs` | UTF-8–validated immutable subject string type |
-| `HeaderMap` | `src/header.rs` | NATS message headers (insert, append, get, iterate) |
-| `StatusCode` | `src/status.rs` | NATS numeric status codes (100–999) with semantic helpers |
-| `Error<Kind>` | `src/error.rs` | Generic typed error with optional source chaining |
-| `crypto` | `src/crypto.rs` | SHA-256 abstraction over `ring` or `aws-lc-rs` |
-| `jetstream/` | `src/jetstream/` | JetStream context, streams, consumers (push/pull/ordered), KV, Object Store, Service API |
-
----
+| `Client` | `async-nats/src/client.rs` | Cloneable, `Arc`-backed handle for publish/subscribe/request; exposes `traits` submodule (`Publisher`, `Subscriber`, `Requester`) per `NATSRS-006-2` |
+| `ConnectOptions` | `async-nats/src/options.rs` | Builder for all connection configuration: TLS, auth, reconnect policy, `auth_url_callback` for JWT refresh |
+| `Auth` | `async-nats/src/auth.rs` | Holds JWT, NKey, username/password, token and signature callback used during the CONNECT handshake |
+| `auth_utils` | `async-nats/src/auth_utils.rs` | Parses `.creds` files into JWT + NKey pairs (via `nkeys`) |
+| `Connector` | `async-nats/src/connector.rs` | Manages the server pool, reconnect/backoff loop, and TLS/plain/WebSocket socket setup |
+| `Connection` | `async-nats/src/connection.rs` | Framed read/write buffer over the live socket; parses `ServerOp`/`ClientOp` protocol frames |
+| `Message` / `OutboundMessage` | `async-nats/src/message.rs` | Core NATS message representation (subject, payload, headers, reply) |
+| `HeaderMap` | `async-nats/src/header.rs` | NATS message headers, `http::header`-like API with legacy-format deserialization support |
+| `Subject` | `async-nats/src/subject.rs` | UTF-8-validated, zero-copy (`Bytes`-backed) subject type with wildcard validation |
+| `StatusCode` | `async-nats/src/status.rs` | NATS protocol status codes (100-999) used in message status/description |
+| `Error<Kind>` | `async-nats/src/error.rs` | Generic error wrapper every public API error is built from (`NATSRS-001`) |
+| `crypto` | `async-nats/src/crypto.rs` | SHA-256 abstraction over `ring` or `aws-lc-rs` backends, selected by feature flag |
+| `datetime` | `async-nats/src/datetime.rs` | `DateTime` alias over `time::OffsetDateTime` or `chrono::DateTime<Utc>`, selected by the `chrono` feature |
+| `id_generator` | `async-nats/src/id_generator.rs` | Inbox/nonce ID generation via NUID (default) or rand fallback |
+| `jetstream` module (not shown above) | `async-nats/src/jetstream/` | Streams, consumers, Key-Value and Object Store built on Core NATS |
+| `nats` crate | `nats/` | Legacy synchronous client — deprecated, no longer actively maintained |
+| `nats-server` crate | `nats-server/` | Test-helper crate that spawns a real `nats-server` binary for integration tests and benches |
 
 ## Component Relationships
 
 ```mermaid
-graph LR
-    ConnectOptions["ConnectOptions"]
-    Auth["Auth struct"]
-    Connector["Connector"]
-    Connection["Connection"]
-    Client["Client"]
-    JetStream["JetStream Context"]
-    KV["KV Store"]
-    ObjStore["Object Store"]
-    SvcAPI["Service API"]
-    TLS["tls::config_tls"]
-    AuthUtils["auth_utils"]
-    Crypto["crypto::Sha256"]
-
-    ConnectOptions --> Auth
-    ConnectOptions --> Connector
-    ConnectOptions --> TLS
-    Auth --> AuthUtils
-    Connector --> Connection
-    Connector --> TLS
-    Connection --> Crypto
-    Connector --> Client
-    Client --> JetStream
-    JetStream --> KV
-    JetStream --> ObjStore
-    JetStream --> SvcAPI
+flowchart TD
+    Options["ConnectOptions"] --> AuthMod["Auth"]
+    Options --> AuthCallback["auth_url_callback"]
+    Options --> ConnectorMod["Connector"]
+    ConnectorMod --> ConnectionMod["Connection"]
+    ConnectorMod --> TlsMod["tls.rs"]
+    ConnectionMod --> HeaderMod["header.rs"]
+    ConnectionMod --> StatusMod["status.rs"]
+    ConnectorMod --> ClientMod["Client"]
+    ClientMod --> MessageMod["message.rs"]
+    ClientMod --> SubjectMod["subject.rs"]
+    ClientMod --> ErrorMod["error.rs"]
+    AuthMod --> AuthUtilsMod["auth_utils.rs"]
+    AuthUtilsMod --> CryptoMod["crypto.rs"]
+    ClientMod --> JetStreamMod["jetstream context"]
+    JetStreamMod --> KvMod["jetstream::kv"]
+    JetStreamMod --> ObjMod["jetstream::object_store"]
+    JetStreamMod --> DatetimeMod["datetime.rs"]
+    ClientMod --> IdGenMod["id_generator.rs"]
 ```
-
----
 
 ## Data Flow
 
-### Connection Establishment & Token Refresh
+The following sequence shows the fork's signature behavior: a client whose JWT has expired is transparently reconnected using a fresh token obtained from the OpenFrame Auth API, without the caller's publish/subscribe code observing any error.
+
+### Jwt Refresh Sequence
 
 ```mermaid
 sequenceDiagram
     participant App as Application
-    participant Opts as ConnectOptions
-    participant Conn as Connector
-    participant TCP as Connection (TCP/TLS)
-    participant NATS as NATS Server
-    participant AuthCB as auth_url_callback
+    participant Client as Client
+    participant Connector as Connector
+    participant Server as NATS Server
     participant OFAuth as OpenFrame Auth API
 
-    App->>Opts: build with jwt_token_callback / credentials
-    Opts->>Conn: construct Connector with ConnectorOptions
-    Conn->>TCP: open TCP / TLS / WebSocket stream
-    TCP->>NATS: send CONNECT info (JWT, nkey sig, token)
-    NATS-->>TCP: +OK or -ERR Authorization Violation
-    alt Authorization Violation
-        TCP-->>Conn: ConnectErrorKind::AuthorizationViolation
-        Conn->>AuthCB: call auth_url_callback()
-        AuthCB->>OFAuth: POST /api/oauth/token (refresh_token / client_credentials)
-        OFAuth-->>AuthCB: fresh JWT
-        AuthCB-->>Conn: updated Auth
-        Conn->>TCP: reconnect with fresh credentials
-        TCP->>NATS: send CONNECT info (new JWT)
-        NATS-->>TCP: +OK
-    end
-    TCP-->>Conn: ServerInfo
-    Conn-->>App: Client handle
+    App->>Client: publish or subscribe
+    Client->>Connector: forward command
+    Connector->>Server: CONNECT with current JWT
+    Server-->>Connector: -ERR Authorization Violation
+    Connector->>Connector: handle_auth_error()
+    Connector->>OFAuth: invoke auth_url_callback()
+    OFAuth-->>Connector: fresh JWT
+    Connector->>Connector: update options.auth.jwt
+    Connector->>Server: reconnect with new JWT
+    Server-->>Connector: +OK
+    Connector-->>Client: connection restored
+    Client-->>App: publish or subscribe resumes transparently
 ```
-
-### Publish / Subscribe Message Flow
-
-```mermaid
-sequenceDiagram
-    participant Pub as Publisher (Client)
-    participant Chan as mpsc::Sender<Command>
-    participant ConnTask as Connection Task
-    participant NATS as NATS Server
-    participant Sub as Subscriber (Client)
-
-    Pub->>Chan: Command::Publish(subject, payload)
-    Chan->>ConnTask: dequeue Command
-    ConnTask->>NATS: PUB subject payload CRLF
-    NATS-->>ConnTask: MSG subject sid payload CRLF
-    ConnTask->>Sub: route via subscription channel
-    Sub-->>Pub: Message { subject, payload, headers }
-```
-
----
 
 ## Key Files
 
 | File | Purpose |
 |---|---|
-| [`async-nats/src/lib.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/lib.rs) | Crate root; re-exports public API, `connect()` shorthand, module declarations |
-| [`async-nats/src/options.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/options.rs) | `ConnectOptions` builder — all user-facing connection configuration including `auth_url_callback` |
-| [`async-nats/src/connector.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/connector.rs) | Reconnection loop, server rotation, auth error recovery, `handle_auth_error` invoking JWT refresh |
-| [`async-nats/src/client.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/client.rs) | `Client` struct — `publish`, `subscribe`, `request`, `flush`, `force_reconnect`; trait impls |
-| [`async-nats/src/connection.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/connection.rs) | `Connection` — framed vectored I/O, NATS protocol parser (`try_read_op`, `enqueue_write_op`) |
-| [`async-nats/src/auth.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/auth.rs) | `Auth` struct holding all credential material passed into `ConnectInfo` |
-| [`async-nats/src/auth_utils.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/auth_utils.rs) | `.creds` file loader; regex-based JWT and nkey seed parser |
-| [`async-nats/src/tls.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/tls.rs) | `config_tls()` — native cert loading, user cert/key loading, `rustls::ClientConfig` construction |
-| [`async-nats/src/message.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/message.rs) | `Message` — the fundamental unit of NATS communication |
-| [`async-nats/src/header.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/header.rs) | `HeaderMap`, `HeaderName`, `HeaderValue` — NATS message headers |
-| [`async-nats/src/error.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/src/error.rs) | Generic `Error<Kind>` type used throughout the crate |
-| [`async-nats/tests/jwt_tests.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/tests/jwt_tests.rs) | Integration tests for JWT/credentials auth and reconnect behaviour |
-| [`async-nats/tests/client_tests.rs`](https://github.com/flamingo-stack/nats.rs/blob/main/async-nats/tests/client_tests.rs) | Integration tests for pub/sub, queue groups, force reconnect |
-
----
+| `async-nats/src/lib.rs` | Crate root; top-level docs, `connect()` and `jetstream::new()` entry points |
+| `async-nats/src/client.rs` | `Client` struct, `PublishError`/`PublishErrorKind`, `traits` submodule |
+| `async-nats/src/options.rs` | `ConnectOptions` builder, including `auth_url_callback`, TLS and reconnect configuration |
+| `async-nats/src/auth.rs` | `Auth` struct carrying JWT/NKey/token/signature-callback state |
+| `async-nats/src/auth_utils.rs` | `.creds` file parsing (JWT + NKey extraction) |
+| `async-nats/src/connector.rs` | Server pool, reconnect loop, `Server`/`ReconnectToServer` types |
+| `async-nats/src/connection.rs` | Framed protocol connection, buffered reads/writes over TCP/TLS/WS |
+| `async-nats/src/tls.rs` | Certificate/key loading and `rustls::ClientConfig` construction |
+| `async-nats/src/message.rs` | `Message` and `OutboundMessage` types |
+| `async-nats/src/header.rs` | `HeaderMap` with backward-compatible (de)serialization |
+| `async-nats/src/subject.rs` | `Subject` validated UTF-8 subject type |
+| `async-nats/src/error.rs` | Generic `Error<Kind>` used by every public error type |
+| `async-nats/src/datetime.rs` | `DateTime` backend abstraction (`time` vs `chrono`) |
+| `async-nats/src/crypto.rs` | SHA-256 abstraction (`ring` vs `aws-lc-rs`) |
+| `async-nats/examples/` | Runnable examples: core pub/sub, JetStream, KV, request/reply, queue groups, local address binding |
+| `async-nats/benches/` | Criterion benchmarks for publish/subscribe/request throughput and JetStream sync/async publish |
+| `async-nats/tests/` | Integration tests, including `abandoned_request_tests.rs` which verifies memory is freed for abandoned requests |
+| `nats/src/client.rs` | Legacy synchronous `Client` (deprecated) |
+| `nats-server/` | Test-helper crate (`run_basic_server`, `run_server`) that launches a real `nats-server` process |
 
 ## Dependencies
 
-The `async-nats` crate relies on the following key library dependencies:
+### Published Artifacts
 
-| Dependency | Role in this project |
-|---|---|
-| `tokio` | Async runtime; all I/O, timers, channels, and task spawning |
-| `tokio-rustls` / `rustls` | TLS 1.3 connection wrapping over `TcpStream`; `ClientConfig` construction |
-| `rustls-native-certs` | Loads OS trust store into `RootCertStore` when no explicit CA is given |
-| `rustls-pemfile` | Parses PEM-encoded certs and private keys for client auth |
-| `rustls-webpki` | Certificate verification and trust anchor extraction |
-| `bytes` | Zero-copy `Bytes` / `BytesMut` for read/write buffers and message payloads |
-| `futures-util` | `StreamExt`, `SinkExt`, `TryFutureExt` — async stream combinators on `Subscriber` |
-| `tokio-util` | `PollSender<Command>` for `Sink`-based back-pressure on the command channel |
-| `nkeys` | nkey `KeyPair` for Ed25519 challenge signing during NATS authentication |
-| `ring` / `aws-lc-rs` | SHA-256 digest (feature-gated); used for Object Store chunk integrity |
-| `base64` | URL-safe base64 encoding of nkey signatures and JWTs in `ConnectInfo` |
-| `rand` | Server list shuffling (`SliceRandom`) during reconnect |
-| `regex` / `once_cell` | Parsing NATS server version strings and `.creds` file format |
-| `serde` / `serde_json` | Serialising `ConnectInfo`, `ServerInfo`, JetStream API JSON payloads |
-| `memchr` | Fast `\r\n` search in the read buffer inside `Connection::try_read_op` |
-| `thiserror` | Derive macros for typed error kinds (`PublishErrorKind`, etc.) |
-| `tracing` | Structured async-aware logging throughout connection and protocol layers |
-| `portable-atomic` | `AtomicU64` for subscription ID generation on platforms without native 64-bit atomics |
-| `time` | `OffsetDateTime` used in JetStream stream/consumer configurations |
+Per the ecosystem graph, this repository publishes four cargo artifacts:
 
----
+| Ecosystem | Artifact | Version |
+|---|---|---|
+| cargo | `async_nats` | 0.53.1 |
+| cargo | `nats_server` | 0.1.0 |
+| cargo | `nats` | 0.26.0 |
+| cargo | `nats_test_server` | 0.3.0 |
 
-## OpenFrame-Specific Extension
+`async_nats` is the actively developed primary crate; `nats` is the deprecated legacy synchronous client; `nats_server` and `nats_test_server` are test-helper crates used by the test and bench suites (see `nats-server/` and references to `nats_server::run_basic_server()` in `async-nats/benches/core_nats.rs` and `async-nats/tests/abandoned_request_tests.rs`).
 
-The key Flamingo addition over upstream `nats.rs` is the `auth_url_callback` field on `ConnectOptions` and the corresponding recovery path inside `Connector::connect`:
+### Upstream Dependencies
 
-```text
-ConnectErrorKind::AuthorizationViolation
-  └─► Connector::handle_auth_error()
-        └─► calls options.auth_url_callback (async fn() -> Result<String, AuthError>)
-              └─► fetches fresh JWT from OpenFrame Auth API
-                    └─► updates options.auth.jwt
-                          └─► retries connection loop
+No upstream repository dependencies are recorded for this repository in the code graph — it is a foundational library consumed by other repositories but does not itself depend on other Flamingo/OpenFrame repositories.
+
+### Downstream Consumers
+
+| Repository | Artifact | Pinned Version | Edge |
+|---|---|---|---|
+| [OpenFrame OSS Frontend](https://github.com/flamingo-stack/openframe-oss-frontend) | `async_nats` | n/a (unversioned pin) | cargo |
+| [OpenFrame OSS Library](https://github.com/flamingo-stack/openframe-oss-lib) | `async_nats` | 0.53.1 | cargo |
+
+Both consumers depend on `async_nats` directly; `openframe-oss-lib`'s `clients/openframe-client` crate is a confirmed consumer, and `openframe-oss-frontend`'s `apps/desktop/src-tauri` Tauri backend also pins the crate. Because the index coverage is **partial** (one repository is not currently visible to the graph), the absence of further listed consumers does not prove no one else depends on this crate — any public symbol here (notably `Client`, `ConnectOptions`, and `auth_url_callback`) should be treated as a cross-repository API surface before being renamed or removed.
+
+### Graph
+
+```mermaid
+flowchart LR
+  r_c4894568bcce4be89f8df71c["NATS Rust Client"]
+  r_3d64a44c28ad44118397f9a9["OpenFrame OSS Frontend"]
+  r_01d21e68fc3743ce874eef90["OpenFrame OSS Library"]
+  r_01d21e68fc3743ce874eef90 -->|"cargo 0.53.1"| r_c4894568bcce4be89f8df71c
+  r_3d64a44c28ad44118397f9a9 -->|"cargo"| r_c4894568bcce4be89f8df71c
 ```
 
-This is transparent to application code — the client simply reconnects with fresh credentials without surfacing the interruption to subscribers or publishers.
-
----
-
-## Development Reference
-
-```bash
-# Clone
-git clone https://github.com/flamingo-stack/nats.rs.git
-cd nats.rs
-
-# Build all crates
-cargo build --all
-
-# Run all tests (requires a local NATS server)
-cargo test --all
-
-# Lint and format
-cargo fmt --all
-cargo clippy --all
-
-# Run OpenFrame integration tests
-cargo test --test openframe_integration
-
-# Run benchmarks
-cargo bench --package async-nats
-```
-
-**Feature flags** (in `async-nats/Cargo.toml`):
+### Feature Flags
 
 | Flag | Effect |
 |---|---|
-| `ring` (default) | Use `ring` crate for SHA-256 crypto |
-| `aws-lc-rs` | Use AWS LC for SHA-256 (FIPS-compatible alternative) |
-| `websockets` | Enable WebSocket transport via `tokio-websockets` |
-| `server_2_10` | Enable NATS Server 2.10+ features (consumer limits, etc.) |
-| `server_2_11` | Enable NATS Server 2.11+ features (priority policy, batch config) |
-| `service` | Enable the NATS Service API |
-| `compatibility_tests` | Enable cross-client compatibility test suite |
+| `ring` (default) | SHA-256 via the `ring` crate (`async-nats/src/crypto.rs`) |
+| `aws-lc-rs` | SHA-256 via AWS-LC (FIPS-compatible) |
+| `chrono` | Switches the `DateTime` type alias from `time::OffsetDateTime` to `chrono::DateTime<Utc>` across the whole build (feature-unification caveat documented in `async-nats/src/datetime.rs`) |
+| `websockets` | Enables WebSocket transport via `tokio-websockets` |
+| `nkeys` | Enables NKey/Ed25519 signing and `.creds` file parsing |
+| `nuid` (default) | Uses NUID for inbox/nonce ID generation; disabling falls back to `rand`-based IDs |
+| `native-certs` | Falls back to the platform's root certificate store when no explicit roots are configured |
+| `server_2_10` | NATS Server 2.10+ features (KV compression, stream compression) |
+| `server_2_11` | NATS Server 2.11+ features (per-key TTL, consumer pause) |
+| `server_2_12` | Further server 2.12+ gated features |
+| `service` | NATS Service API (`$SRV` prefix) |
+
+Per the active code rules (`NATSRS-006`, `NATSRS-007-2`, `NATSRS-007-3`), any API surface depending on a minimum server version must be gated behind the matching `server_2_NN` feature — this is enforced across `async-nats/src/**/*.rs`.
+
+## CLI Commands
+
+This repository does not ship an end-user CLI. Its functionality is exposed as library crates. Operational commands relevant to development and testing are:
+
+```bash
+# Build the whole workspace
+cargo build --workspace
+
+# Run the full async-nats test suite (requires nats-server on $PATH)
+cargo test --manifest-path async-nats/Cargo.toml
+
+# Run tests with server_2_10 feature set enabled
+cargo test --manifest-path async-nats/Cargo.toml --features server_2_10
+
+# Run tests with debug logging
+RUST_LOG=async_nats=debug cargo test --manifest-path async-nats/Cargo.toml -- --nocapture
+```
+
+Install a local NATS server binary for tests and examples:
+
+```bash
+# macOS
+brew install nats-server
+
+# Linux — adjust version/arch as needed
+curl -L https://github.com/nats-io/nats-server/releases/download/v2.10.4/nats-server-v2.10.4-linux-amd64.tar.gz | tar xz
+sudo mv nats-server-v2.10.4-linux-amd64/nats-server /usr/local/bin/
+```
+
+Clone and build this fork directly:
+
+```bash
+git clone https://github.com/flamingo-stack/nats.rs.git
+cd nats.rs
+cargo build --workspace
+```
+
+## Contributing and Support
+
+Flamingo does not use GitHub Issues or Discussions for this repository. Questions and community discussion happen on the OpenMSP Slack community (join at [openmsp.ai](https://www.openmsp.ai/)). Code changes are proposed directly as pull requests at [flamingo-stack/nats.rs](https://github.com/flamingo-stack/nats.rs/pulls).

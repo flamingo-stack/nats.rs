@@ -1,92 +1,36 @@
-# nats.rs Documentation
+# Project Documentation
 
-Welcome to the documentation for **nats.rs** — the Flamingo-maintained Rust async client for the NATS messaging system with OpenFrame JWT token refresh integration.
-
----
+Welcome to the documentation for **NATS Rust Client** (`flamingo-stack/nats.rs`), the Flamingo-maintained fork of the official Rust client for [NATS.io](https://nats.io).
 
 ## 📚 Table of Contents
 
-- [Getting Started](#getting-started)
-- [Development](#development)
-- [Reference Architecture](#reference-architecture)
-- [Architecture Diagrams](#architecture-diagrams)
-- [Quick Links](#quick-links)
+### Getting Started
+- [Introduction](./getting-started/introduction.md) - **nats.rs** is the Flamingo-maintained fork of the official Rust client for [NATS.io](https://nats.io), the lightweight, high-performance messaging system used across the Flamingo stack
+- [Prerequisites](./getting-started/prerequisites.md) - Everything you need installed and configured before working with **NATS Rust Client**
+- [Quick Start](./getting-started/quick-start.md) - Gets you from zero to a running publish/subscribe exchange with `async_nats`
+- [First Steps](./getting-started/first-steps.md) - Walks through the first things to do right after cloning or adding the Flamingo fork of the NATS Rust client
 
----
+### Development
+- [Development Hub](./development/README.md) - The development hub for `nats.rs`, the Flamingo-maintained fork of the Rust client for the NATS.io messaging system
+- [Architecture Overview](./development/architecture/README.md) - `nats.rs` is the Flamingo-maintained fork of the official Rust client for the NATS.io messaging system, a library repository with no backend service
+- [Contributing Guidelines](./development/contributing/guidelines.md) - Contributing Guidelines for the project
+- [Security](./development/security/README.md) - Describes the authentication, encryption, input-validation, and secrets-handling patterns used in `nats.rs`
+- [Environment Setup](./development/setup/environment.md) - Walks through setting up a local development environment for `flamingo-stack/nats.rs`
+- [Local Development](./development/setup/local-development.md) - Covers cloning this repository, building the workspace, running the crates locally against a real `nats-server`, iterating with a watch loop, and more
+- [Testing](./development/testing/README.md) - This repository is the Flamingo-maintained fork of the Rust client for NATS.io, a pure library workspace with no application to run end-to-end
 
-## Getting Started
+### Reference
+**Reference docs are in ./reference/architecture/**
+- [Ecosystem: NATS Rust Client](./reference/architecture/ecosystem.md) - NATS Rust Client is a **library** (bash, rust), describing its published artifacts and downstream consumers
+- [nats.rs Module Documentation](./reference/architecture/overview.md) - `nats.rs` is the Flamingo-maintained fork of the official Rust client for the NATS.io messaging system, publishing the primary crates used across the stack
 
-New to `nats.rs`? Start here.
-
-| Guide | Description |
-|---|---|
-| [Introduction](./getting-started/introduction.md) | What is `nats.rs`, its features, and target audience |
-| [Prerequisites](./getting-started/prerequisites.md) | Required tools, Rust toolchain setup, NATS server installation |
-| [Quick Start](./getting-started/quick-start.md) | Clone, connect, publish, and subscribe in under five minutes |
-| [First Steps](./getting-started/first-steps.md) | Authentication, JetStream, Key-Value Store, Service API, and TLS |
-
----
-
-## Development
-
-Everything you need to contribute to or extend the library.
-
-| Document | Description |
-|---|---|
-| [Development Overview](./development/README.md) | Index of all development documentation sections |
-| [Environment Setup](./development/setup/environment.md) | IDE configuration, editor extensions, and recommended tools |
-| [Local Development](./development/setup/local-development.md) | Cloning, building, running examples, and debugging |
-| [Architecture Overview](./development/architecture/README.md) | High-level design, core components, and data flow diagrams |
-| [Security Guidelines](./development/security/README.md) | Authentication patterns, TLS, secrets management, secure coding |
-| [Testing](./development/testing/README.md) | Test structure, running tests, writing new integration tests |
-| [Contributing Guidelines](./development/contributing/guidelines.md) | Code style, branch naming, commit conventions, PR process |
-
----
-
-## Reference Architecture
-
-Technical reference documentation generated from source code analysis.
-
-| Document | Description |
-|---|---|
-| [Architecture Overview](./reference/architecture/overview.md) | Core components, module responsibilities, key files, and dependencies |
-
----
-
-## Architecture Diagrams
-
-Visual documentation for the system architecture and data flows.
-
-Mermaid diagram sources are located in `docs/diagrams/architecture/`:
-
-| Diagram | Description |
-|---|---|
-| [High-Level System Design](./diagrams/architecture/high-level-system-design.mmd) | Top-level view of Application, Connector, Connection, NATS Server, and JetStream |
-| [Component Relationships](./diagrams/architecture/component-relationships.mmd) | How `ConnectOptions`, `Connector`, `Connection`, `Client`, and JetStream relate |
-| [Connection & Token Refresh](./diagrams/architecture/connection-establishment-token-refresh.mmd) | Sequence diagram for connection establishment and OpenFrame JWT refresh flow |
-| [Publish / Subscribe Flow](./diagrams/architecture/publish-subscribe-message-flow.mmd) | Sequence diagram for the pub/sub message path through mpsc channels |
-
-> Diagrams are authored in [Mermaid](https://mermaid.js.org/) (`.mmd` files). Render them with the Mermaid CLI, VS Code Mermaid preview, or any Mermaid-compatible viewer.
-
----
+### Diagrams
+Visual documentation - View Mermaid diagrams in: ./diagrams/architecture/
 
 ## 📖 Quick Links
-
-- [Project README](../README.md) — Main project overview, quick start, and technology stack
-- [Contributing Guide](../CONTRIBUTING.md) — How to contribute code, tests, and documentation
-- [GitHub Repository](https://github.com/flamingo-stack/nats.rs) — Source code, pull requests
-- [OpenMSP Community Slack](https://www.openmsp.ai/) — Community support and discussion
+- [Project README](../README.md) - Main project README
+- [Contributing](../CONTRIBUTING.md) - How to contribute
+- [License](../LICENSE.md) - License information
 
 ---
-
-## About
-
-`nats.rs` is the Flamingo-maintained fork of the official NATS Rust async client. It provides the `async-nats` crate — a Tokio-based library for building services that communicate over NATS — extended with OpenFrame-specific JWT token refresh support.
-
-- **Upstream:** [nats-io/nats.rs](https://github.com/nats-io/nats.rs)
-- **Fork maintained by:** [Flamingo](https://flamingo.run) / [OpenFrame](https://openframe.ai)
-- **Community:** [OpenMSP Slack](https://www.openmsp.ai/)
-
----
-
-*Documentation generated by [🦩 Flamingo AI Technical Writer](https://flamingo.run)*
+*Documentation generated by [🦩 flamingo Code Documentation](https://flamingo.run)*
