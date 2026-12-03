@@ -1,0 +1,19 @@
+sequenceDiagram
+    participant App as Application
+    participant Client as Client
+    participant Connector as Connector
+    participant Server as NATS Server
+    participant OFAuth as OpenFrame Auth API
+
+    App->>Client: publish or subscribe
+    Client->>Connector: forward command
+    Connector->>Server: CONNECT with current JWT
+    Server-->>Connector: -ERR Authorization Violation
+    Connector->>Connector: handle_auth_error()
+    Connector->>OFAuth: invoke auth_url_callback()
+    OFAuth-->>Connector: fresh JWT
+    Connector->>Connector: update options.auth.jwt
+    Connector->>Server: reconnect with new JWT
+    Server-->>Connector: +OK
+    Connector-->>Client: connection restored
+    Client-->>App: publish or subscribe resumes transparently

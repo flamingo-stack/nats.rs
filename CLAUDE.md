@@ -350,3 +350,7 @@ Apache-2.0. All source files carry the license header:
 ```
 
 Do not remove or modify license headers. New files should include them.
+
+<!-- flamingo-agents-import:start -->
+@AGENTS.md
+<!-- flamingo-agents-import:end -->
